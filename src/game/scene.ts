@@ -19,12 +19,19 @@ export function createRenderer(camera : THREE.Camera, canvas : HTMLCanvasElement
 
     renderer.localClippingEnabled = true;
     
+    renderer.domElement.addEventListener("webglcontextlost", (event) => {
+        event.preventDefault();
+    }, false);
+    renderer.domElement.addEventListener("webglcontextrestored", () => {
+        resizeRenderer(renderer);
+    }, false);
+
     resizeRenderer(renderer);
 
     renderer.render(gameState.getScene(), camera);
     renderer.shadowMap.enabled = false;
     renderer.outputColorSpace = THREE.SRGBColorSpace;
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.useLegacyLights = false;
     renderer.setClearColor(0x000000);
 
@@ -33,8 +40,8 @@ export function createRenderer(camera : THREE.Camera, canvas : HTMLCanvasElement
 
 // Set's the renderers size to current window size
 export function resizeRenderer(renderer : THREE.WebGLRenderer) {
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1));
-    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setSize(window.innerWidth, Math.max(1, window.innerHeight));
 }
 
 // Create and configure lighting in the scene

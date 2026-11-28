@@ -20,7 +20,7 @@
 import * as THREE from "three";
 import Sword from "../game/models/Sword.ts";
 import GameState from "../game/models/GameState.ts";
-import { onMounted, ref, reactive } from "vue";
+import { onMounted, onUnmounted, ref, reactive } from "vue";
 import { createRenderer, resizeRenderer, setupEnvironment, setupLighting, setupObstacles, setupPhysicsEnvironment } from "../game/scene";
 import LoadingScreen from "../components/LoadingScreen.vue";
 import SceneOverlay from "../components/SceneOverlay.vue";
@@ -60,6 +60,21 @@ if(GUI_ENABLED) {
     document.body.appendChild(stats.dom);
 }
 
+let animId : number | null = null;
+let scoreInterval : number | null = null;
+let onWindowResize : (() => void) | null = null;
+let onKeyUp : ((e : KeyboardEvent) => void) | null = null;
+let onVisibilityChange : (() => void) | null = null;
+let onFullscreenChange : (() => void) | null = null;
+
+let onSettingsChanged : (() => void) | null = null;
+let onReady : (() => void) | null = null;
+let onAddScore : ((e : unknown) => void) | null = null;
+let onLoad : (() => void) | null = null;
+let onStart : (() => void) | null = null;
+let onHalt : (() => void) | null = null;
+let onDied : (() => void) | null = null;
+
 const switchCallback : () => void = inject("switchPage") as () => void;
 
 async function createScene() {
@@ -88,7 +103,7 @@ async function createScene() {
 
     // Animation loop
     function animate() {
-        requestAnimationFrame(animate);
+        animId = requestAnimationFrame(animate);
         if(gameState.halted) return;
         renderer.info.reset();
         if(Date.now() >= timeTarget){
@@ -103,27 +118,29 @@ async function createScene() {
             }
         }
     }
-    requestAnimationFrame(animate);
+    animId = requestAnimationFrame(animate);
 
     // Resize renderer when window size changes
-    window.onresize = () => {
+    onWindowResize = () => {
         resizeRenderer(renderer);
-        camera.aspect = window.innerWidth / window.innerHeight;
+        camera.aspect = window.innerWidth / Math.max(1, window.innerHeight);
         camera.updateProjectionMatrix();
         renderer.render(scene, camera);
     };
+    window.addEventListener("resize", onWindowResize);
     
     let prevRush = gameState.settings.rushMode;
 
-    gameState.addEventListener(EVENTS.settingsChanged, () => {
+    onSettingsChanged = () => {
         if(gameState.settings.rushMode !== prevRush) {
             prevRush = gameState.settings.rushMode;
             resetRun();
         }
-    });
+    };
+    gameState.addEventListener(EVENTS.settingsChanged, onSettingsChanged);
 
     // Cache every object in the scene by forcibly rendering it
-    gameState.addEventListener(EVENTS.ready, () => {
+    onReady = () => {
         function setAllCulled(obj : THREE.Object3D, culled : boolean) {
             obj.frustumCulled = culled;
             obj.visible = true;
@@ -138,11 +155,13 @@ async function createScene() {
         // Create obstacles just to slice them right away, this caches the the operation so it's not choppy
         ObstacleManager.getInstance().cacheObstacleSlicing();
         gameState.dispatchEvent(EVENTS.load);
-    });
+    };
+    gameState.addEventListener(EVENTS.ready, onReady);
 
-    gameState.addEventListener(EVENTS.addScore, (e) => {
+    onAddScore = (e : unknown) => {
         addedScore.value = {value: parseFloat((e as number).toFixed(1))};
-    });
+    };
+    gameState.addEventListener(EVENTS.addScore, onAddScore);
 }
 
 // Create and cofigure camera and return it
@@ -247,7 +266,7 @@ onMounted(() => {
         createScene();
     }, 100);
 
-    document.addEventListener("visibilitychange", () => {
+    onVisibilityChange = () => {
         if (document.visibilityState !== "visible"){
             gameState.haltGame();
             if(died.value) {
@@ -256,38 +275,50 @@ onMounted(() => {
             hideOverlay.value = false;
         }
 
-        renderer.render(scene, camera);
-    });
+        if (renderer && scene && camera) {
+            renderer.render(scene, camera);
+        }
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
 
-    window.addEventListener("keyup", (e : KeyboardEvent) => {
-        if(e.key === "Escape" || e.key === " " && !paused.value) {
+    onKeyUp = (e : KeyboardEvent) => {
+        if(e.key === "Escape" || (e.key === " " && !paused.value)) {
             pause();
         }
         else if(e.key === "F11") {
-            fullscreen.value = !fullscreen.value;
+            toggleFullscreen();
         }
-    });
+    };
+    window.addEventListener("keyup", onKeyUp);
 
-    let scoreInterval : number | null;
+    onFullscreenChange = () => {
+        fullscreen.value = document.fullscreenElement !== null;
+    };
+    document.addEventListener("fullscreenchange", onFullscreenChange);
 
-    gameState.addEventListener(EVENTS.load, () => {
+    onLoad = () => {
         loading.value = false;
-    });
+    };
+    gameState.addEventListener(EVENTS.load, onLoad);
 
-    gameState.addEventListener(EVENTS.start, () => {
+    onStart = () => {
         paused.value = false;
-        scoreInterval = setInterval(updateScore, 100);
-    });
+        if(scoreInterval) clearInterval(scoreInterval);
+        scoreInterval = window.setInterval(updateScore, 100);
+    };
+    gameState.addEventListener(EVENTS.start, onStart);
 
-    gameState.addEventListener(EVENTS.halt, () => {
+    onHalt = () => {
         if(!gameState.started) return;
         paused.value = true;
         if(scoreInterval) {
             clearInterval(scoreInterval);
+            scoreInterval = null;
         }
-    });
+    };
+    gameState.addEventListener(EVENTS.halt, onHalt);
 
-    gameState.addEventListener(EVENTS.died, () => {
+    onDied = () => {
         died.value = true;
 
         lastScore.value = gameState.score;
@@ -307,7 +338,43 @@ onMounted(() => {
         setTimeout(() => {
             gameState.haltGame();
         }, 700);
-    });
+    };
+    gameState.addEventListener(EVENTS.died, onDied);
+});
+
+onUnmounted(() => {
+    if(animId !== null) {
+        cancelAnimationFrame(animId);
+        animId = null;
+    }
+    if(scoreInterval !== null) {
+        clearInterval(scoreInterval);
+        scoreInterval = null;
+    }
+    if(onWindowResize) {
+        window.removeEventListener("resize", onWindowResize);
+    }
+    if(onKeyUp) {
+        window.removeEventListener("keyup", onKeyUp);
+    }
+    if(onVisibilityChange) {
+        document.removeEventListener("visibilitychange", onVisibilityChange);
+    }
+    if(onFullscreenChange) {
+        document.removeEventListener("fullscreenchange", onFullscreenChange);
+    }
+
+    if(onSettingsChanged) gameState.removeEventListener(EVENTS.settingsChanged, onSettingsChanged);
+    if(onReady) gameState.removeEventListener(EVENTS.ready, onReady);
+    if(onAddScore) gameState.removeEventListener(EVENTS.addScore, onAddScore);
+    if(onLoad) gameState.removeEventListener(EVENTS.load, onLoad);
+    if(onStart) gameState.removeEventListener(EVENTS.start, onStart);
+    if(onHalt) gameState.removeEventListener(EVENTS.halt, onHalt);
+    if(onDied) gameState.removeEventListener(EVENTS.died, onDied);
+
+    if(stats?.dom && stats.dom.parentNode) {
+        stats.dom.parentNode.removeChild(stats.dom);
+    }
 });
 
 function pause() {
@@ -355,41 +422,48 @@ function updateScore() {
 }
 
 function toggleFullscreen() {
-    fullscreen.value = !fullscreen.value;
-    if(fullscreen.value) {
-        document.body.requestFullscreen();
+    if(!document.fullscreenElement) {
+        document.body.requestFullscreen().catch(() => {});
     }
     else {
-        document.exitFullscreen();
+        document.exitFullscreen().catch(() => {});
     }
 }
 
 // Update settings in GameState and save them to localStorage
 function updateSettings(newSettings : Settings) {
-    gameState.updateSettings(newSettings);
-    const data = {
-        settings: gameState.settings,
-        lastScore: lastScore.value,
-        highestScore: highestScore.value,
-    };
+    try {
+        gameState.updateSettings(newSettings);
+        const data = {
+            settings: gameState.settings,
+            lastScore: lastScore.value,
+            highestScore: highestScore.value,
+        };
 
-    localStorage.setItem("slash_saber_settings", JSON.stringify(data));
+        localStorage.setItem("slash_saber_settings", JSON.stringify(data));
+    } catch (e) {
+        console.warn("Failed to save settings to localStorage:", e);
+    }
 }
 
 // Load settings from localStorage 
 function loadSettings() {
-    const dataJson = localStorage.getItem("slash_saber_settings");
-    if(!dataJson) return;
+    try {
+        const dataJson = localStorage.getItem("slash_saber_settings");
+        if(!dataJson) return;
 
-    const loadedData = JSON.parse(dataJson);
-    if(loadedData.settings) {
-        gameState.updateSettings(loadedData.settings);
+        const loadedData = JSON.parse(dataJson);
+        if(loadedData && loadedData.settings) {
+            gameState.updateSettings(loadedData.settings);
 
-        settings.replace(loadedData.settings);
+            settings.replace(loadedData.settings);
+        }
+
+        lastScore.value = loadedData?.lastScore ?? 0;
+        highestScore.value = loadedData?.highestScore ?? 0;
+    } catch (e) {
+        console.warn("Failed to load settings from localStorage:", e);
     }
-
-    lastScore.value = loadedData.lastScore ?? 0;
-    highestScore.value = loadedData.highestScore ?? 0;
 }
 
 function submitRun() {

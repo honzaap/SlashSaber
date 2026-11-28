@@ -61,10 +61,23 @@ export default class Sword {
     }
 
     public loadModel() {
-        // Clear model
+        // Clear model and dispose existing geometries and materials
         while (this.model.children.length > 0) {
             const object = this.model.children.pop();
-            if(object) object.parent = null;
+            if(object) {
+                object.traverse((child) => {
+                    if((child as THREE.Mesh).isMesh) {
+                        const mesh = child as THREE.Mesh;
+                        mesh.geometry?.dispose();
+                        if(Array.isArray(mesh.material)) {
+                            mesh.material.forEach(m => m.dispose());
+                        } else if(mesh.material) {
+                            mesh.material.dispose();
+                        }
+                    }
+                });
+                object.parent = null;
+            }
         }
         this.model.clear();
 
