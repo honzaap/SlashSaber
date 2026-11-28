@@ -185,6 +185,11 @@ export default class GameState {
         this.events[event] = this.events[event] ? [...this.events[event], callback] : [callback];
     }
 
+    public removeEventListener(event : string, callback : ((args : object | string | number | null) => void)) {
+        if(!this.events[event]) return;
+        this.events[event] = this.events[event].filter(cb => cb !== callback);
+    }
+
     public dispatchEvent(event : string, args : object | string | number | null = null) {
         const callbacks = this.events[event];
         if(!callbacks) return;
